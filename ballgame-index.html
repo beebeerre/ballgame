@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#1c1e24">
+  <title>ballgame</title>
+  <style>
+    :root {
+      --bg: #1c1e24;
+      --panel: #2b2d31;
+      --panel2: #35373d;
+      --line: #555b66;
+      --text: #e6eaef;
+      --muted: #a6adb7;
+      --accent: #78c8ff;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+    body { position: fixed; inset: 0; }
+    #app { position: fixed; inset: 0; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; background: var(--bg); }
+    .hud {
+      position: fixed; top: 10px; left: 10px; right: 10px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: none; }
+    .row > * { pointer-events: auto; }
+    .title {
+      font-size: 16px; font-weight: 700; margin-right: 6px; text-shadow: 0 1px 6px rgba(0,0,0,.5);
+      user-select: none;
+    }
+    .btn, select {
+      background: rgba(55, 58, 64, 0.92); color: var(--text); border: 1px solid #7a828d;
+      border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1; min-height: 36px;
+      backdrop-filter: blur(4px);
+    }
+    .btn { cursor: pointer; user-select: none; }
+    .btn:active { transform: translateY(1px); }
+    .btn.active { background: rgba(45, 100, 150, 0.95); border-color: #8fd2ff; box-shadow: 0 0 0 1px rgba(143,210,255,.25) inset; }
+    .btn.small { min-width: 44px; padding: 8px 8px; }
+    select { max-width: min(280px, 58vw); padding-right: 28px; }
+    .stats {
+      font-size: 12px; color: var(--muted); text-shadow: 0 1px 6px rgba(0,0,0,.7);
+      user-select: none; pointer-events: none; padding-left: 2px;
+    }
+    .hint {
+      font-size: 12px; color: #cfd6de; text-shadow: 0 1px 6px rgba(0,0,0,.7);
+      user-select: none; pointer-events: none; padding-left: 2px; max-width: 900px;
+    }
+    .spacer { flex: 1 1 auto; }
+    .menu {
+      position: fixed; z-index: 20; min-width: 180px; background: rgba(38, 40, 46, 0.97);
+      border: 1px solid #7a828d; border-radius: 10px; padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.35);
+      display: none;
+    }
+    .menu.open { display: block; }
+    .menu button {
+      display: block; width: 100%; text-align: left; background: transparent; color: var(--text);
+      border: 0; padding: 10px 10px; border-radius: 7px; font-size: 14px;
+    }
+    .menu button:hover, .menu button:focus { background: #475a78; outline: none; }
+    .menu .sep { height: 1px; background: rgba(255,255,255,.08); margin: 4px 2px; }
+    .help {
+      position: fixed; right: 10px; bottom: 10px; z-index: 10; font-size: 11px; color: #aeb6c0;
+      background: rgba(0,0,0,.2); padding: 6px 8px; border-radius: 8px; pointer-events: none;
+      text-shadow: 0 1px 6px rgba(0,0,0,.7);
+    }
+    @media (max-width: 700px) {
+      .hud { top: 8px; left: 8px; right: 8px; gap: 6px; }
+      .btn, select { min-height: 38px; font-size: 13px; }
+      .title { width: 100%; margin-bottom: -2px; }
+      .help { display: none; }
+      .hint { font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="c"></canvas>
+    <div class="hud">
+      <div class="row">
+        <div class="title">ballgame</div>
+        <select id="toolSelect" aria-label="Tool"></select>
+        <button class="btn" id="actionsBtn" type="button">Actions</button>
+        <button class="btn small" id="pauseBtn" type="button">Pause</button>
+      </div>
+      <div class="row">
+        <button class="btn small" id="gDown" type="button">G-</button>
+        <button class="btn small" id="gUp" type="button">G+</button>
+        <button class="btn small" id="halfBtn" type="button">/2</button>
+        <button class="btn small" id="doubleBtn" type="button">x2</button>
+        <button class="btn small" id="fpsBtn" type="button">FPS 60</button>
+        <button class="btn small" id="clearBtn" type="button">Clear</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="hint" id="hint"></div>
+    </div>
+    <div class="menu" id="ctxMenu" role="menu"></div>
+    <div class="help">Desktop: drag to throw, right-click for actions, Shift+drag to box-select, Space pause, Del pop selected. Mobile: long-press for actions.</div>
+  </div>
+
+  <script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const toolSelect = document.getElementById('toolSelect');
+  const actionsBtn = document.getElementById('actionsBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const gDownBtn = document.getElementById('gDown');
+  const gUpBtn = document.getElementById('gUp');
+  const halfBtn = document.getElementById('halfBtn');
+  const doubleBtn = document.getElementById('doubleBtn');
+  const fpsBtn = document.getElementById('fpsBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const statsEl = document.getElementById('stats');
+  const hintEl = document.getElementById('hint');
+  const ctxMenu = document.getElementById('ctxMenu');
+
+  const MAX_BALLS = 4096;
+  const TOOL = {
+    GRAB: 'grab',
+    SELECT: 'select',
+    SPAWN: 'spawn',
+    POP: 'pop',
+    MAGNET: 'magnet',
+    REPEL: 'repel',
+    BLACKHOLE: 'blackhole',
+    BLAST: 'blast',
+    FREEZE: 'freeze',
+    GROW: 'grow',
+    SHRINK: 'shrink',
+    CLONE: 'clone'
+  };
+
+  const toolOptions = [
+    { value: TOOL.GRAB, label: 'Grab (drag/throw)', hint: 'Grab: drag a ball to throw it. Drag empty space to box-select. Long-press/right-click for actions.' },
+    { value: TOOL.SELECT, label: 'Select box', hint: 'Select: drag to box-select balls. Long-press/right-click for actions.' },
+    { value: TOOL.SPAWN, label: 'Spawn ball', hint: 'Spawn: tap/click anywhere to add a ball.' },
+    { value: TOOL.POP, label: 'Pop ball', hint: 'Pop: tap/click a ball to remove it.' },
+    { value: TOOL.MAGNET, label: 'Magnet (hold)', hint: 'Magnet: hold to pull balls toward your pointer.' },
+    { value: TOOL.REPEL, label: 'Repel (hold)', hint: 'Repel: hold to push balls away.' },
+    { value: TOOL.BLACKHOLE, label: 'Black hole (hold)', hint: 'Black hole: hold to pull balls into a spiral.' },
+    { value: TOOL.BLAST, label: 'Blast', hint: 'Blast: tap/click to launch nearby balls away.' },
+    { value: TOOL.FREEZE, label: 'Freeze / thaw', hint: 'Freeze: tap a ball to freeze/unfreeze it (also in Actions menu).' },
+    { value: TOOL.GROW, label: 'Grow', hint: 'Grow: tap a ball to make it bigger (also in Actions menu).' },
+    { value: TOOL.SHRINK, label: 'Shrink', hint: 'Shrink: tap a ball to make it smaller (also in Actions menu).' },
+    { value: TOOL.CLONE, label: 'Clone', hint: 'Clone: tap a ball to duplicate it (also in Actions menu).' }
+  ];
+
+  for (const opt of toolOptions) {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    toolSelect.appendChild(o);
+  }
+
+  let width = 0, height = 0, dpr = 1;
+  let balls = [];
+  let tool = TOOL.GRAB;
+  let gravityMultiplier = 1;
+  let paused = false;
+  const fpsOptions = [30, 60, 144, 244];
+  let fpsIndex = 1;
+  let targetFps = fpsOptions[fpsIndex];
+
+  // pointer / interaction state
+  let pointerDown = false;
+  let pointerId = null;
+  let pointerPos = { x: 0, y: 0 };
+  let pointerStart = { x: 0, y: 0 };
+  let pointerStartTime = 0;
+  let dragGroup = [];
+  let dragOffsets = [];
+  let capturedBall = null;
+  let boxSelecting = false;
+  let boxStart = { x: 0, y: 0 };
+  let boxEnd = { x: 0, y: 0 };
+  let longPressTimer = null;
+  let longPressFired = false;
+  let pointerMoved = false;
+
+  // context menu
+  let contextBall = null;
+
+  // fps counter
+  let frameCounter = 0;
+  let frameAccum = 0;
+  let displayFps = 0;
+  let lastTime = performance.now();
+  let accumulator = 0;
+
+  // collision grid
+  let gridHead = [];
+  let gridNext = [];
+  let gridW = 0, gridH = 0, gridCellSize = 48;
+
+  function makeBall(x, y, radius) {
+    return {
+      x, y, vx: 0, vy: 0, radius,
+      dragging: false, frozen: false, selected: false,
+      lastMouseX: x, lastMouseY: y, lastMouseTime: 0,
+      throwVx: 0, throwVy: 0
+    };
+  }
+
+  function resetBalls() {
+    balls = [makeBall(Math.max(120, width * 0.35), Math.max(120, height * 0.3), 21)];
+    dragGroup = []; dragOffsets = []; capturedBall = null; boxSelecting = false;
+  }
+
+  function resize() {
+    dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const b of balls) clampToBounds(b);
+  }
+
+  function clampToBounds(b) {
+    const minX = b.radius + 2;
+    const maxX = width - b.radius - 2;
+    const minY = b.radius + 2;
+    const maxY = height - b.radius - 2;
+    if (b.x < minX) b.x = minX;
+    if (b.x > maxX) b.x = maxX;
+    if (b.y < minY) b.y = minY;
+    if (b.y > maxY) b.y = maxY;
+  }
+
+  function hitTestTopmost(p) {
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      const dx = p.x - b.x, dy = p.y - b.y;
+      if (dx * dx + dy * dy <= b.radius * b.radius) return b;
+    }
+    return null;
+  }
+
+  function selectedBalls() {
+    const out = [];
+    for (const b of balls) if (b.selected) out.push(b);
+    return out;
+  }
+  function countSelected() {
+    let n = 0; for (const b of balls) if (b.selected) n++; return n;
+  }
+  function selectAll() { for (const b of balls) b.selected = true; }
+  function deselectAll() { for (const b of balls) b.selected = false; }
+
+  function setTool(newTool) {
+    tool = newTool;
+    toolSelect.value = newTool;
+    updateHint();
+  }
+
+  function updateHint() {
+    const opt = toolOptions.find(o => o.value === tool);
+    hintEl.textContent = opt ? opt.hint : '';
+    pauseBtn.classList.toggle('active', paused);
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    fpsBtn.textContent = 'FPS ' + targetFps;
+  }
+
+  function toolFromValue(v) { return v; }
+
+  function showContextMenu(x, y, ballUnderCursor) {
+    contextBall = ballUnderCursor || null;
+    const targets = targetsForContext();
+    const n = targets.length;
+    const suffix = n > 1 ? ` (${n})` : '';
+    const has = n > 0;
+    const allFrozen = n > 0 && targets.every(b => b.frozen);
+    const anyFrozen = targets.some(b => b.frozen);
+    const freezeLabel = allFrozen ? `Unfreeze${suffix}` : (anyFrozen ? `Freeze/Unfreeze${suffix}` : `Freeze${suffix}`);
+
+    const items = [
+      { label: freezeLabel, enabled: has, action: () => freezeTargets(targets) },
+      { label: `Grow${suffix}`, enabled: has, action: () => scaleTargets(targets, 1.25) },
+      { label: `Shrink${suffix}`, enabled: has, action: () => scaleTargets(targets, 1 / 1.25) },
+      { label: `Clone${suffix}`, enabled: has, action: () => cloneTargets(targets) },
+      { label: `Pop${suffix}`, enabled: has, action: () => popTargets(targets) },
+      { label: `Launch${suffix}`, enabled: has, action: () => launchTargets(targets) },
+      { label: `Zero velocity${suffix}`, enabled: has, action: () => zeroTargets(targets) },
+      { sep: true },
+      { label: 'Launch all', enabled: true, action: () => launchAll() },
+      { label: 'Shake (jitter)', enabled: true, action: () => jitterAll() },
+      { label: 'Zero gravity', enabled: true, action: () => { gravityMultiplier = 0; updateStats(); } },
+      { label: 'Normal gravity', enabled: true, action: () => { gravityMultiplier = 1; updateStats(); } },
+      { label: 'Select all', enabled: true, action: () => selectAll() },
+      { label: 'Deselect all', enabled: true, action: () => deselectAll() }
+    ];
+
+    ctxMenu.innerHTML = '';
+    for (const item of items) {
+      if (item.sep) {
+        const sep = document.createElement('div');
+        sep.className = 'sep';
+        ctxMenu.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = item.label;
+      btn.disabled = !item.enabled;
+      if (!item.enabled) btn.style.opacity = '0.45';
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (item.enabled) item.action();
+        hideContextMenu();
+      });
+      ctxMenu.appendChild(btn);
+    }
+    ctxMenu.classList.add('open');
+    // position (keep on screen)
+    ctxMenu.style.left = '0px';
+    ctxMenu.style.top = '0px';
+    const rect = ctxMenu.getBoundingClientRect();
+    let left = x;
+    let top = y;
+    if (left + rect.width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - rect.width - 8);
+    if (top + rect.height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - rect.height - 8);
+    ctxMenu.style.left = left + 'px';
+    ctxMenu.style.top = top + 'px';
+  }
+
+  function hideContextMenu() {
+    ctxMenu.classList.remove('open');
+    contextBall = null;
+  }
+
+  function isMenuOpen() { return ctxMenu.classList.contains('open'); }
+
+  function targetsForContext() {
+    const selected = selectedBalls();
+    if (contextBall) {
+      if (contextBall.selected && selected.length > 0) return selected;
+      return [contextBall];
+    }
+    return selected;
+  }
+
+  function freezeTargets(targets) {
+    const allFrozen = targets.length > 0 && targets.every(b => b.frozen);
+    const newState = !allFrozen;
+    for (const b of targets) {
+      b.frozen = newState;
+      if (b.frozen) { b.vx = 0; b.vy = 0; b.throwVx = 0; b.throwVy = 0; }
+    }
+  }
+  function scaleTargets(targets, factor) {
+    for (const b of targets) {
+      b.radius = Math.max(6, Math.min(110, b.radius * factor));
+      clampToBounds(b);
+    }
+    resolveBallCollisions();
+  }
+  function cloneTargets(targets) {
+    const snap = targets.slice();
+    for (const b of snap) {
+      if (balls.length >= MAX_BALLS) break;
+      const nb = makeBall(b.x + (Math.random() * 24 - 12), b.y - b.radius - 8, b.radius);
+      nb.vx = b.vx + (Math.random() * 120 - 60);
+      nb.vy = b.vy - (Math.random() * 120 + 40);
+      nb.frozen = b.frozen;
+      clampToBounds(nb);
+      balls.push(nb);
+    }
+  }
+  function popTargets(targets) {
+    if (targets.length === 0) return;
+    const remove = new Set(targets);
+    if (capturedBall && remove.has(capturedBall)) {
+      for (const b of dragGroup) b.dragging = false;
+      dragGroup = []; dragOffsets = []; capturedBall = null;
+    }
+    balls = balls.filter(b => !remove.has(b));
+    if (balls.length === 0) balls.push(makeBall(Math.max(120, width / 2), 120, 21));
+  }
+  function launchTargets(targets) {
+    for (const b of targets) {
+      if (b.dragging) continue;
+      b.frozen = false;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 700 + Math.random() * 1100;
+      b.vx = Math.cos(angle) * speed;
+      b.vy = Math.sin(angle) * speed;
+    }
+  }
+  function zeroTargets(targets) {
+    for (const b of targets) { if (!b.dragging) { b.vx = 0; b.vy = 0; } }
+  }
+  function launchAll() {
+    for (const b of balls) {
+      if (b.dragging) continue;
+      b.frozen = false;
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 700 + Math.random() * 1100;
+      b.vx = Math.cos(angle) * speed;
+      b.vy = Math.sin(angle) * speed;
+    }
+  }
+  function jitterAll() {
+    for (const b of balls) {
+      if (b.dragging || b.frozen) continue;
+      b.vx += (Math.random() * 500 - 250);
+      b.vy += (Math.random() * 500 - 250);
+    }
+  }
+  function clearBalls() {
+    dragGroup = []; dragOffsets = []; capturedBall = null; boxSelecting = false;
+    balls = [makeBall(Math.max(120, width / 2), 120, 21)];
+  }
+
+  function multiplyBalls() {
+    const count = balls.length;
+    let toAdd = count;
+    const canAdd = Math.max(0, MAX_BALLS - count);
+    if (canAdd <= 0) return;
+    if (toAdd > canAdd) toAdd = canAdd;
+    const snap = balls.slice();
+    for (let i = 0; i < toAdd; i++) {
+      const src = snap[i % snap.length];
+      const nb = makeBall(src.x + (Math.random() * 40 - 20), src.y + (Math.random() * 40 - 20), src.radius);
+      nb.vx = src.vx + (Math.random() * 160 - 80);
+      nb.vy = src.vy - (Math.random() * 120 + 30);
+      clampToBounds(nb);
+      balls.push(nb);
+    }
+  }
+  function divideBalls() {
+    const target = Math.max(1, Math.floor(balls.length / 2));
+    while (balls.length > target) {
+      let removeIndex = balls.length - 1;
+      if (capturedBall && balls[removeIndex] === capturedBall) removeIndex = balls.length - 2;
+      if (removeIndex < 0) break;
+      balls.splice(removeIndex, 1);
+    }
+  }
+
+  function beginDrag(hit, p) {
+    dragGroup = [];
+    dragOffsets = [];
+    const selected = selectedBalls();
+    const dragSelection = hit.selected && selected.length > 1;
+    const group = dragSelection ? selected : [hit];
+
+    // move group to end so they draw on top
+    const groupSet = new Set(group);
+    const rest = balls.filter(b => !groupSet.has(b));
+    balls = rest.concat(group);
+
+    const now = performance.now();
+    for (const b of group) {
+      b.dragging = true;
+      b.lastMouseX = p.x;
+      b.lastMouseY = p.y;
+      b.lastMouseTime = now;
+      b.throwVx = 0; b.throwVy = 0;
+      b.vx = 0; b.vy = 0;
+      dragGroup.push(b);
+      dragOffsets.push({ x: p.x - b.x, y: p.y - b.y });
+    }
+    capturedBall = hit;
+  }
+
+  function endDrag() {
+    if (dragGroup.length === 0) return;
+    const max = 2600;
+    for (const b of dragGroup) {
+      b.dragging = false;
+      b.vx = Math.max(-max, Math.min(max, b.throwVx));
+      b.vy = Math.max(-max, Math.min(max, b.throwVy));
+    }
+    dragGroup = [];
+    dragOffsets = [];
+    capturedBall = null;
+  }
+
+  function startBoxSelect(p, additive) {
+    boxSelecting = true;
+    boxAdditive = !!additive;
+    boxStart = { x: p.x, y: p.y };
+    boxEnd = { x: p.x, y: p.y };
+  }
+
+  let boxAdditive = false;
+
+  function finishBoxSelect() {
+    if (!boxSelecting) return;
+    const rect = selectionRect();
+    if (rect.w > 3 || rect.h > 3) {
+      if (!boxAdditive) deselectAll();
+      for (const b of balls) {
+        if (intersectsRect(b, rect)) b.selected = true;
+      }
+    } else {
+      if (!boxAdditive) deselectAll();
+    }
+    boxSelecting = false;
+    boxAdditive = false;
+  }
+
+  function selectionRect() {
+    const x = Math.min(boxStart.x, boxEnd.x);
+    const y = Math.min(boxStart.y, boxEnd.y);
+    const w = Math.abs(boxStart.x - boxEnd.x);
+    const h = Math.abs(boxStart.y - boxEnd.y);
+    return { x, y, w, h };
+  }
+
+  function intersectsRect(b, r) {
+    const closestX = Math.max(r.x, Math.min(b.x, r.x + r.w));
+    const closestY = Math.max(r.y, Math.min(b.y, r.y + r.h));
+    const dx = b.x - closestX;
+    const dy = b.y - closestY;
+    return dx * dx + dy * dy <= b.radius * b.radius;
+  }
+
+  function spawnBall(p) {
+    if (balls.length >= MAX_BALLS) return;
+    const b = makeBall(p.x, p.y, 21);
+    b.vy = -80;
+    clampToBounds(b);
+    balls.push(b);
+  }
+
+  function popAt(p) {
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      const dx = p.x - b.x, dy = p.y - b.y;
+      if (dx * dx + dy * dy <= b.radius * b.radius) {
+        if (b === capturedBall) { endDrag(); }
+        balls.splice(i, 1);
+        if (balls.length === 0) balls.push(makeBall(Math.max(120, width / 2), 120, 21));
+        return;
+      }
+    }
+  }
+
+  function blastAt(p) {
+    const radius = 200;
+    const radiusSq = radius * radius;
+    for (const b of balls) {
+      if (b.dragging) continue;
+      const dx = b.x - p.x;
+      const dy = b.y - p.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > radiusSq) continue;
+      let dist = Math.sqrt(distSq);
+      let nx = dx, ny = dy;
+      if (dist < 0.001) { nx = 1; ny = -0.5; dist = 1; }
+      else { nx /= dist; ny /= dist; }
+      const force = (1 - dist / radius) * 1600;
+      b.vx += nx * force;
+      b.vy += ny * force - 120;
+      b.frozen = false;
+    }
+  }
+
+  function toggleFreezeAt(p) {
+    const b = hitTestTopmost(p);
+    if (!b) return;
+    b.frozen = !b.frozen;
+    if (b.frozen) { b.vx = 0; b.vy = 0; b.throwVx = 0; b.throwVy = 0; }
+  }
+  function growAt(p, factor) {
+    const b = hitTestTopmost(p);
+    if (!b) return;
+    b.radius = Math.max(6, Math.min(110, b.radius * factor));
+    clampToBounds(b);
+  }
+  function cloneAt(p) {
+    if (balls.length >= MAX_BALLS) return;
+    const b = hitTestTopmost(p);
+    if (!b) return;
+    const nb = makeBall(b.x + (Math.random() * 20 - 10), b.y - b.radius - 6, b.radius);
+    nb.vx = b.vx + (Math.random() * 120 - 60);
+    nb.vy = b.vy - (Math.random() * 120 + 40);
+    nb.frozen = b.frozen;
+    clampToBounds(nb);
+    balls.push(nb);
+  }
+
+  function isUiTarget(target) {
+    return !!(target && target.closest && target.closest('.hud, .menu, button, select, option'));
+  }
+
+  function getCanvasPoint(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  function clearLongPress() {
+    if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+  }
+
+  function onPointerDown(e) {
+    if (isUiTarget(e.target)) return;
+    if (isMenuOpen()) { hideContextMenu(); }
+    if (e.button !== 0 && e.pointerType === 'mouse') {
+      // right click handled by contextmenu
+      return;
+    }
+    if (e.button !== 0) return;
+
+    pointerDown = true;
+    pointerId = e.pointerId;
+    canvas.setPointerCapture && canvas.setPointerCapture(e.pointerId);
+    pointerPos = getCanvasPoint(e.clientX, e.clientY);
+    pointerStart = { ...pointerPos };
+    pointerStartTime = performance.now();
+    pointerMoved = false;
+    longPressFired = false;
+
+    const p = pointerPos;
+
+    // tool actions
+    if (tool === TOOL.SPAWN) { spawnBall(p); return; }
+    if (tool === TOOL.POP) { popAt(p); return; }
+    if (tool === TOOL.BLAST) { blastAt(p); return; }
+    if (tool === TOOL.FREEZE) { toggleFreezeAt(p); return; }
+    if (tool === TOOL.GROW) { growAt(p, 1.2); return; }
+    if (tool === TOOL.SHRINK) { growAt(p, 1 / 1.2); return; }
+    if (tool === TOOL.CLONE) { cloneAt(p); return; }
+    if (tool === TOOL.MAGNET || tool === TOOL.REPEL || tool === TOOL.BLACKHOLE) { return; }
+
+    const hit = hitTestTopmost(p);
+    if (hit && tool !== TOOL.SELECT) {
+      beginDrag(hit, p);
+    } else {
+      const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+      startBoxSelect(p, additive);
+      if (!additive) deselectAll();
+    }
+
+    // long press to open actions menu (mobile/touch)
+    clearLongPress();
+    longPressTimer = setTimeout(() => {
+      if (!pointerDown || pointerMoved) return;
+      longPressFired = true;
+      // cancel drag/select
+      if (dragGroup.length > 0) {
+        for (const b of dragGroup) { b.dragging = false; b.vx = 0; b.vy = 0; }
+        dragGroup = []; dragOffsets = []; capturedBall = null;
+      }
+      boxSelecting = false;
+      const hit2 = hitTestTopmost(pointerPos);
+      showContextMenu(pointerPos.x, pointerPos.y, hit2);
+    }, 520);
+  }
+
+  function onPointerMove(e) {
+    if (pointerId !== null && e.pointerId !== pointerId) return;
+    const p = getCanvasPoint(e.clientX, e.clientY);
+    pointerPos = p;
+    if (!pointerDown) return;
+
+    const dx = p.x - pointerStart.x;
+    const dy = p.y - pointerStart.y;
+    if (dx * dx + dy * dy > 36) { // >6px
+      pointerMoved = true;
+      if (!longPressFired) clearLongPress();
+    }
+
+    if (longPressFired) return;
+
+    if (boxSelecting) {
+      boxEnd = { x: p.x, y: p.y };
+      return;
+    }
+
+    if (dragGroup.length === 0) return;
+    const now = performance.now();
+    let dt = 0.016;
+    if (capturedBall) dt = (now - capturedBall.lastMouseTime) / 1000;
+    if (dt > 0.001) {
+      const vx = (p.x - (capturedBall ? capturedBall.lastMouseX : p.x)) / dt;
+      const vy = (p.y - (capturedBall ? capturedBall.lastMouseY : p.y)) / dt;
+      for (const b of dragGroup) {
+        b.throwVx = b.throwVx * 0.6 + vx * 0.4;
+        b.throwVy = b.throwVy * 0.6 + vy * 0.4;
+        b.lastMouseX = p.x;
+        b.lastMouseY = p.y;
+        b.lastMouseTime = now;
+      }
+    }
+    for (let i = 0; i < dragGroup.length; i++) {
+      const b = dragGroup[i];
+      const off = dragOffsets[i];
+      b.x = p.x - off.x;
+      b.y = p.y - off.y;
+      clampToBounds(b);
+    }
+  }
+
+  function onPointerUp(e) {
+    if (pointerId !== null && e.pointerId !== pointerId) return;
+    clearLongPress();
+    if (longPressFired) {
+      pointerDown = false;
+      pointerId = null;
+      return;
+    }
+    const p = getCanvasPoint(e.clientX, e.clientY);
+    pointerPos = p;
+
+    if (boxSelecting) {
+      boxEnd = { x: p.x, y: p.y };
+      finishBoxSelect();
+    } else if (dragGroup.length > 0) {
+      endDrag();
+    }
+
+    pointerDown = false;
+    pointerId = null;
+  }
+
+  function onPointerCancel(e) {
+    if (pointerId !== null && e.pointerId !== pointerId) return;
+    clearLongPress();
+    boxSelecting = false;
+    if (dragGroup.length > 0) {
+      for (const b of dragGroup) { b.dragging = false; }
+      dragGroup = []; dragOffsets = []; capturedBall = null;
+    }
+    pointerDown = false;
+    pointerId = null;
+  }
+
+  function onContextMenu(e) {
+    if (isUiTarget(e.target)) return;
+    e.preventDefault();
+    const p = getCanvasPoint(e.clientX, e.clientY);
+    const hit = hitTestTopmost(p);
+    showContextMenu(p.x, p.y, hit);
+  }
+
+  // physics
+  function applyPointerForce(dt) {
+    if (!pointerDown || longPressFired) return;
+    if (tool !== TOOL.MAGNET && tool !== TOOL.REPEL && tool !== TOOL.BLACKHOLE) return;
+    const p = pointerPos;
+    const maxDistSq = 900 * 900;
+    for (const b of balls) {
+      if (b.dragging || b.frozen) continue;
+      const dx = p.x - b.x;
+      const dy = p.y - b.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < 25 || distSq > maxDistSq) continue;
+      const dist = Math.sqrt(distSq);
+      const nx = dx / dist;
+      const ny = dy / dist;
+      if (tool === TOOL.BLACKHOLE) {
+        const pull = 2600 * (1 - Math.min(1, dist / 420)) + 700;
+        const swirl = 3200 * (1 - Math.min(1, dist / 520));
+        b.vx += (nx * pull + (-ny) * swirl) * dt;
+        b.vy += (ny * pull + (nx) * swirl) * dt;
+        b.vx *= 0.995;
+        b.vy *= 0.995;
+      } else {
+        const strength = tool === TOOL.MAGNET ? 2200 : -2400;
+        b.vx += nx * strength * dt;
+        b.vy += ny * strength * dt;
+      }
+    }
+  }
+
+  function buildGrid() {
+    let maxR = 10;
+    for (const b of balls) if (b.radius > maxR) maxR = b.radius;
+    gridCellSize = Math.max(16, Math.ceil(maxR * 2));
+    gridW = Math.floor(Math.max(1, width) / gridCellSize) + 2;
+    gridH = Math.floor(Math.max(1, height) / gridCellSize) + 2;
+    const cellCount = gridW * gridH;
+    if (!(gridHead instanceof Int32Array) || gridHead.length < cellCount) gridHead = new Int32Array(cellCount);
+    gridHead.fill(-1, 0, cellCount);
+    if (gridNext.length < balls.length) gridNext = new Int32Array(Math.max(balls.length, balls.length * 2));
+    for (let i = 0; i < balls.length; i++) {
+      let cx = Math.floor(balls[i].x / gridCellSize);
+      let cy = Math.floor(balls[i].y / gridCellSize);
+      if (cx < 0) cx = 0; else if (cx >= gridW) cx = gridW - 1;
+      if (cy < 0) cy = 0; else if (cy >= gridH) cy = gridH - 1;
+      const cell = cy * gridW + cx;
+      gridNext[i] = gridHead[cell];
+      gridHead[cell] = i;
+    }
+  }
+
+  function resolveCollisions() {
+    if (balls.length < 2) return;
+    buildGrid();
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        let cx = Math.floor(a.x / gridCellSize);
+        let cy = Math.floor(a.y / gridCellSize);
+        if (cx < 0) cx = 0; else if (cx >= gridW) cx = gridW - 1;
+        if (cy < 0) cy = 0; else if (cy >= gridH) cy = gridH - 1;
+        const minY = Math.max(0, cy - 1), maxY = Math.min(gridH - 1, cy + 1);
+        const minX = Math.max(0, cx - 1), maxX = Math.min(gridW - 1, cx + 1);
+        for (let nyc = minY; nyc <= maxY; nyc++) {
+          const row = nyc * gridW;
+          for (let nxc = minX; nxc <= maxX; nxc++) {
+            for (let j = gridHead[row + nxc]; j !== -1; j = gridNext[j]) {
+              if (j <= i) continue;
+              const b = balls[j];
+              let dx = b.x - a.x;
+              let dy = b.y - a.y;
+              const minDist = a.radius + b.radius;
+              let distSq = dx * dx + dy * dy;
+              if (distSq >= minDist * minDist) continue;
+              let dist = Math.sqrt(distSq);
+              let nx, ny;
+              if (dist > 0.0001) { nx = dx / dist; ny = dy / dist; }
+              else { nx = 1; ny = 0; dist = 0; }
+              const overlap = minDist - dist;
+              const aDrag = a.dragging, bDrag = b.dragging;
+              const aFrozen = a.frozen && !aDrag, bFrozen = b.frozen && !bDrag;
+
+              if (aFrozen && bFrozen) {
+                const half = overlap * 0.5;
+                a.x -= nx * half; a.y -= ny * half;
+                b.x += nx * half; b.y += ny * half;
+                continue;
+              }
+              if (aDrag && !bDrag) { b.x += nx * overlap; b.y += ny * overlap; }
+              else if (!aDrag && bDrag) { a.x -= nx * overlap; a.y -= ny * overlap; }
+              else if (aFrozen && !bFrozen) { b.x += nx * overlap; b.y += ny * overlap; }
+              else if (!aFrozen && bFrozen) { a.x -= nx * overlap; a.y -= ny * overlap; }
+              else {
+                const half = overlap * 0.5;
+                a.x -= nx * half; a.y -= ny * half;
+                b.x += nx * half; b.y += ny * half;
+              }
+
+              const avx = aDrag ? a.throwVx : (aFrozen ? 0 : a.vx);
+              const avy = aDrag ? a.throwVy : (aFrozen ? 0 : a.vy);
+              const bvx = bDrag ? b.throwVx : (bFrozen ? 0 : b.vx);
+              const bvy = bDrag ? b.throwVy : (bFrozen ? 0 : b.vy);
+              const rvx = bvx - avx;
+              const rvy = bvy - avy;
+              const velAlongNormal = rvx * nx + rvy * ny;
+              if (velAlongNormal < 0) {
+                const restitution = 0.85;
+                const jimp = -(1 + restitution) * velAlongNormal;
+                const ixp = jimp * nx;
+                const iyp = jimp * ny;
+                if (aDrag && !bDrag && !bFrozen) { b.vx += ixp; b.vy += iyp; }
+                else if (!aDrag && bDrag && !aFrozen) { a.vx -= ixp; a.vy -= iyp; }
+                else if (aFrozen && !bFrozen && !bDrag) { b.vx += ixp; b.vy += iyp; }
+                else if (!aFrozen && bFrozen && !aDrag) { a.vx -= ixp; a.vy -= iyp; }
+                else if (!aDrag && !bDrag && !aFrozen && !bFrozen) {
+                  a.vx -= ixp * 0.5; a.vy -= iyp * 0.5;
+                  b.vx += ixp * 0.5; b.vy += iyp * 0.5;
+                }
+              }
+            }
+          }
+        }
+      }
+      for (const b of balls) clampToBounds(b);
+    }
+  }
+
+  function step(dt) {
+    const gravity = 1700 * gravityMultiplier;
+    const bounce = 0.82;
+    const friction = 0.985;
+
+    applyPointerForce(dt);
+
+    for (const b of balls) {
+      if (b.dragging) continue;
+      if (b.frozen) { b.vx = 0; b.vy = 0; continue; }
+
+      b.vy += gravity * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+
+      const minX = b.radius + 2;
+      const maxX = width - b.radius - 2;
+      const minY = b.radius + 2;
+      const maxY = height - b.radius - 2;
+
+      if (b.x < minX) { b.x = minX; b.vx = -b.vx * bounce; }
+      if (b.x > maxX) { b.x = maxX; b.vx = -b.vx * bounce; }
+      if (b.y < minY) { b.y = minY; b.vy = -b.vy * bounce; }
+      if (b.y > maxY) {
+        b.y = maxY;
+        b.vy = -b.vy * bounce;
+        b.vx *= friction;
+        if (Math.abs(b.vy) < 35) b.vy = 0;
+        if (Math.abs(b.vx) < 8) b.vx = 0;
+      }
+
+      b.vx *= 0.999;
+      if (b.vx > 4000) b.vx = 4000; else if (b.vx < -4000) b.vx = -4000;
+      if (b.vy > 4000) b.vy = 4000; else if (b.vy < -4000) b.vy = -4000;
+    }
+
+    resolveCollisions();
+  }
+
+  function draw() {
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    // ground line
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, height - 1);
+    ctx.lineTo(width, height - 1);
+    ctx.stroke();
+
+    // tool indicator
+    if (pointerDown && !longPressFired && (tool === TOOL.MAGNET || tool === TOOL.REPEL || tool === TOOL.BLACKHOLE)) {
+      const p = pointerPos;
+      if (tool === TOOL.BLACKHOLE) {
+        ctx.strokeStyle = 'rgba(170,120,255,0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 16, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(170,120,255,0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 52, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, 34, 0.3, 2.4); ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, 26, 3.4, 5.4); ctx.stroke();
+      } else {
+        ctx.strokeStyle = tool === TOOL.MAGNET ? 'rgba(120,210,255,0.45)' : 'rgba(255,150,120,0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 28, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p.x - 6, p.y); ctx.lineTo(p.x + 6, p.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p.x, p.y - 6); ctx.lineTo(p.x, p.y + 6); ctx.stroke();
+      }
+    }
+    if (tool === TOOL.BLAST) {
+      const p = pointerPos;
+      ctx.strokeStyle = 'rgba(255,160,120,0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 200, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // balls
+    for (const b of balls) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+      ctx.fillStyle = b.frozen ? '#ebf5ff' : '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#b4b4b4';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      if (b.selected && !b.dragging) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(120,210,255,0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      if (b.frozen) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, Math.max(2, b.radius - 3), 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(140,215,255,0.7)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      if (b.dragging) {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.radius + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(140,210,255,1)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // selection box
+    if (boxSelecting) {
+      const r = selectionRect();
+      ctx.fillStyle = 'rgba(120,200,255,0.13)';
+      ctx.strokeStyle = 'rgba(120,200,255,0.8)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+    }
+
+    ctx.restore();
+  }
+
+  function updateStats() {
+    const sel = countSelected();
+    const selText = sel > 0 ? `   Selected: ${sel}` : '';
+    const pausedText = paused ? '   [PAUSED]' : '';
+    statsEl.textContent = `Balls: ${balls.length}/${MAX_BALLS}   Gravity: ${Number(gravityMultiplier.toFixed(2))}x   FPS: ${displayFps}${selText}${pausedText}`;
+  }
+
+  function frame(now) {
+    const dtReal = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    // fixed-ish update based on target FPS
+    const stepDt = 1 / targetFps;
+    if (!paused) {
+      accumulator += dtReal;
+      let steps = 0;
+      while (accumulator >= stepDt && steps < 5) {
+        step(stepDt);
+        accumulator -= stepDt;
+        steps++;
+      }
+      if (steps === 0 && accumulator > 0) {
+        // if running at very low fps, still advance a bit
+      }
+      if (accumulator > stepDt * 5) accumulator = 0;
+    } else {
+      accumulator = 0;
+    }
+
+    // fps counter
+    frameCounter++;
+    frameAccum += dtReal;
+    if (frameAccum >= 0.5) {
+      displayFps = Math.round(frameCounter / frameAccum);
+      frameCounter = 0;
+      frameAccum = 0;
+      updateStats();
+      updateHint();
+    }
+
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // UI events
+  toolSelect.addEventListener('change', () => { setTool(toolFromValue(toolSelect.value)); hideContextMenu(); });
+  actionsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isMenuOpen()) { hideContextMenu(); return; }
+    const rect = actionsBtn.getBoundingClientRect();
+    const sel = selectedBalls();
+    contextBall = sel.length === 1 ? sel[0] : null;
+    showContextMenu(rect.left, rect.bottom + 6, contextBall);
+  });
+  pauseBtn.addEventListener('click', () => { paused = !paused; updateHint(); updateStats(); });
+  gDownBtn.addEventListener('click', () => { gravityMultiplier = Math.max(-5, Math.round((gravityMultiplier - 0.25) * 100) / 100); updateStats(); });
+  gUpBtn.addEventListener('click', () => { gravityMultiplier = Math.min(10, Math.round((gravityMultiplier + 0.25) * 100) / 100); updateStats(); });
+  halfBtn.addEventListener('click', () => { divideBalls(); updateStats(); });
+  doubleBtn.addEventListener('click', () => { multiplyBalls(); updateStats(); });
+  fpsBtn.addEventListener('click', () => { fpsIndex = (fpsIndex + 1) % fpsOptions.length; targetFps = fpsOptions[fpsIndex]; updateHint(); });
+  clearBtn.addEventListener('click', () => { clearBalls(); updateStats(); });
+
+  window.addEventListener('resize', resize);
+  document.addEventListener('touchmove', (e) => {
+    if (!(e.target && e.target.closest && e.target.closest('.hud, .menu'))) e.preventDefault();
+  }, { passive: false });
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerCancel);
+  canvas.addEventListener('contextmenu', onContextMenu);
+  window.addEventListener('pointerdown', (e) => {
+    if (!ctxMenu.contains(e.target) && e.target !== actionsBtn) {
+      // hide if clicking elsewhere (but not when clicking canvas which already handled)
+      if (!isUiTarget(e.target)) hideContextMenu();
+      else if (!e.target.closest('#actionsBtn') && !e.target.closest('#ctxMenu')) hideContextMenu();
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === ' '){ e.preventDefault(); paused = !paused; updateHint(); updateStats(); }
+    else if (e.key === 'Escape'){ hideContextMenu(); deselectAll(); }
+    else if ((e.key === 'a' || e.key === 'A') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); selectAll(); updateStats(); }
+    else if (e.key === 'Delete') { const sel = selectedBalls(); if (sel.length) { popTargets(sel); updateStats(); } }
+  });
+
+  // init
+  resize();
+  resetBalls();
+  setTool(TOOL.GRAB);
+  updateHint();
+  updateStats();
+  requestAnimationFrame(frame);
+})();
+  </script>
+</body>
+</html>
